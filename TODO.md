@@ -91,12 +91,20 @@ edges pulse 3–4 times and stop. One sequence per prompt, then it rearms.
 
 ## 🧠 Known gotchas / dev notes
 
-- **"Apple could not verify Flash.app" after reboot (2026-11-02, v0.3.2, macOS 27.2 beta).** The
-  login launch got `Prompt shown (6, 0)` and Done killed Flash. Root cause unknown. A fresh
-  quarantined copy of the same release got the normal "Apple checked it" dialog `(5, 0)`, so the
-  published build isn't implicated. Workaround: `xattr -dr com.apple.quarantine /Applications/Flash.app`.
-  Not tested: full cask install + reboot on a clean Mac. If it recurs, read
-  `syspolicyd` before dismissing the dialog. Use `/usr/bin/log`, since `log` is a zsh builtin.
+- **"Flash.app can't be opened, Move to Trash" after a reboot (2026-11-02 on v0.3.2, 2026-12-07 on
+  v0.4.0, both macOS 27.2).** On 12-07 the login launch, right after an OS update, got
+  `GK evaluateScanResult: 0` → `Prompt shown (6, 0)` → `Terminating process due to Gatekeeper
+  rejection`, with `Error checking with notarization daemon: 3` around it. The build was fine:
+  Developer ID, stapled ticket, `spctl` said "Notarized Developer ID". What set Flash apart was its
+  quarantine flag, `0181`: quarantined but never approved (bit 0x40 unset). LLMBar (no
+  quarantine), PortPilot and Runic (`01c1`, approved) passed the same check at the same moment.
+  How it got there: on 11-20 `brew upgrade --cask flash` put the notarized 0.4.0 over a running
+  `make install` build, and it then ran for weeks without macOS ever recording an approval. The
+  exact silent-allow path isn't proven; the 11-20 system log has rotated out.
+  - Check: `make check-install` flags a pending quarantine, a non-Developer-ID build or a missing ticket.
+  - Recover: press Done (never Move to Trash), then System Settings → Privacy & Security → Open
+    Anyway. Removing the flag (`xattr -dr com.apple.quarantine`) also works but skips Gatekeeper.
+  - Read `syspolicyd` before dismissing the dialog. Use `/usr/bin/log`, since `log` is a zsh builtin.
 
 - CTAPHID report may carry a leading report-ID byte on some stacks — parser checks offset 0
   then retries at offset 1. If a future key isn't detected, log the raw report first.

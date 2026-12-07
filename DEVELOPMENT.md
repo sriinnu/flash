@@ -7,6 +7,7 @@ This is a menu-bar-only macOS app written in Swift, using AppKit and SwiftUI. It
 ```sh
 make run       # build, bundle, run in the foreground; logs stream to the terminal
 make install   # build + replace /Applications/Flash.app (kills the running copy)
+make check-install  # signature, notarization, quarantine approval of the installed app
 make icon      # Resources/logo.svg → logo.png + Flash.icns (needs: npm i --no-save playwright-core)
 make release   # universal, signed dmg + zip in dist/ (see Releasing)
 make selftest  # guided test of every detection path, needs Flash running

@@ -64,6 +64,11 @@ cask:
 publish-cask:
 	tools/update-cask.sh
 
+# Read-only health check of /Applications/Flash.app: signature, notarization,
+# quarantine approval, running. Another path: make check-install APP_PATH=/x/Flash.app
+check-install:
+	tools/check-install.sh $(APP_PATH)
+
 # Guided test of every detection path (needs Flash running). Step N only: make selftest STEP=N
 selftest:
 	tools/flash-selftest $(STEP)
