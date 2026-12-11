@@ -19,6 +19,12 @@ final class FidoSniffer {
     private var devices: [IOHIDDevice] = []
     private var buffers: [UnsafeMutablePointer<UInt8>] = []
     private var waiting = false
+    /// The last UP_NEEDED keepalive. A key keeps sending them while it waits
+    /// for a touch (CTAP asks for one at least every 100ms), so a recent one
+    /// means the touch is still pending.
+    private var lastKeepalive: Date?
+    /// How old the last keepalive may be and still count as "waiting".
+    private let keepaliveFreshness: TimeInterval = 5
 
     // FIDO HID usage page / usage (same for every FIDO1/2 key).
     private let usagePageFIDO = 0xF1D0
@@ -71,6 +77,7 @@ final class FidoSniffer {
         buffers.forEach { $0.deallocate() }
         buffers.removeAll()
         waiting = false
+        lastKeepalive = nil
         log("stopped")
     }
 
@@ -122,7 +129,9 @@ final class FidoSniffer {
         switch cmd {
         case cmdKeepalive:
             let status = report[base + 7]
-            if status == statusUPNeeded, !waiting {
+            guard status == statusUPNeeded else { break }
+            lastKeepalive = Date()
+            if !waiting {
                 waiting = true
                 log("UP_NEEDED — touch requested ⚡")
                 onTouchNeeded?()
@@ -142,6 +151,21 @@ final class FidoSniffer {
         default:
             break
         }
+    }
+
+    /// Whether a touch is still pending: waiting, and keepalives still
+    /// arriving. They stop when the request ends some way we didn't see,
+    /// such as libfido2 seizing the key mid-request (it evicts us).
+    var isTouchPending: Bool {
+        waiting && lastKeepalive.map { Date().timeIntervalSince($0) < keepaliveFreshness } == true
+    }
+
+    /// Flash gave up on the touch it was told about: forget it, so the next
+    /// UP_NEEDED alerts instead of being taken for the same request.
+    func abandon() {
+        guard waiting else { return }
+        waiting = false
+        log("touch request went quiet without an answer — rearmed")
     }
 
     private func log(_ message: String) {

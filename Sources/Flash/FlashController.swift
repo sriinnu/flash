@@ -1,7 +1,16 @@
 import AppKit
+import FlashCore
+
+/// How an engine answers "is your prompt still up?" when a check falls due.
+/// `abandoned` runs when Flash gives up on a prompt the engine never ended,
+/// so the engine can drop its own "waiting" state and alert next time.
+struct PromptProbe {
+    let isUp: @MainActor () -> Bool
+    var abandoned: @MainActor () -> Void = {}
+}
 
 /// Owns trigger state and fires border pulses on every connected display.
-/// One trigger id per detection engine ("fido", "gui", "terminal").
+/// One trigger id per prompt ("fido", "auth:SecurityAgent", "prompt:<id>").
 @MainActor
 final class FlashController: ObservableObject {
 
@@ -34,6 +43,20 @@ final class FlashController: ObservableObject {
         ) { _ in
             MainActor.assumeIsolated { FlashController.shared.rebuildRail() }
         }
+        // Back from sleep: the checks' timer slept too, and whatever is still
+        // waiting deserves to be seen again once the screen is back.
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { FlashController.shared.runChecks(reason: "wake") }
+        }
+        workspace.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { FlashController.shared.showAgain(reason: "screens woke") }
+        }
+        DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { FlashController.shared.showAgain(reason: "screen unlocked") }
+        }
     }
 
     /// The steady edge light that stays up while something waits on you —
@@ -47,7 +70,9 @@ final class FlashController: ObservableObject {
 
     /// Alert and celebration windows tracked apart so a touch can cut the
     /// alert short without also killing the ripple it's about to trigger.
-    private var alertWindows: [OverlayWindow] = []
+    /// Each alert window remembers its kind, so answering one prompt only
+    /// cuts the alerts nothing else is still waiting on.
+    private var alertWindows: [(window: OverlayWindow, kind: AlertKind)] = []
     private var celebrationWindows: [OverlayWindow] = []
 
     /// Passes per comet alert. Two ≈ 3s, about what four classic flashes
@@ -55,38 +80,34 @@ final class FlashController: ObservableObject {
     private let cometPasses = 2
     private var reminderTask: Task<Void, Never>?
     private var successResetTask: Task<Void, Never>?
-    private var watchdogTasks: [String: Task<Void, Never>] = [:]
-    /// What each active trigger is about, so reminders and resolves use
-    /// the right look. Missing = `.auth`.
-    private var triggerKinds: [String: AlertKind] = [:]
+    /// What's waiting and when to check on it (FlashCore, tested there).
+    private var ledger = PromptLedger()
+    /// How to ask each probed prompt whether it's still up.
+    private var probes: [String: PromptProbe] = [:]
+    /// Sleeps until the ledger's next check.
+    private var checkTask: Task<Void, Never>?
+    /// Screens-woke and unlock can both arrive for one return to the desk.
+    private var lastShownAgain: Date = .distantPast
 
     /// Shortest an alert stays up before a touch may cut it. A ready hand
     /// answers inside a second, and the comet then faded in 0.18s: it looked
     /// like Flash never fired. Slower touches are unaffected.
     private let minimumAlertTime: TimeInterval = 1.2
 
-    /// Longest we'll trust a trigger to resolve itself. If an engine dies
-    /// mid-prompt (killed process, crashed helper, unplugged key) without
-    /// ever calling `resolve`, the id would otherwise stay in `activeTriggers`
-    /// forever — silently swallowing every future `trigger(id)` call, since
-    /// the guard below treats "already active" as "already alerting". This
-    /// caps that blast radius regardless of why resolve never came.
-    private let watchdogTimeout: Duration = .seconds(45)
-    /// An agent can sit on a permission prompt for minutes while you're
-    /// away; that's the case worth reminding about, so it gets longer.
-    private let agentWatchdogTimeout: Duration = .seconds(600)
-
     /// Begin an alert for a trigger. Ignored if that trigger is already active.
-    func trigger(_ id: String, kind: AlertKind = .auth) {
-        guard !activeTriggers.contains(id) else { return }
+    /// With a `probe`, the light stays on for as long as the engine says the
+    /// prompt is up; without one, it's cleared when its check falls due
+    /// (`PromptLedger.checkInterval`), in case the engine died mid-prompt.
+    func trigger(_ id: String, kind: AlertKind = .auth, probe: PromptProbe? = nil) {
+        guard ledger.begin(id, kind: kind, probed: probe != nil, at: Date()) else { return }
         activeTriggers.insert(id)
-        triggerKinds[id] = kind
+        probes[id] = probe
         lastAlertAt = Date()
         successResetTask?.cancel()
         iconState = restingState()
         pulseAll(kind: kind)
         scheduleReminder()
-        scheduleWatchdog(id, timeout: kind == .agentWaiting ? agentWatchdogTimeout : watchdogTimeout)
+        scheduleCheck()
     }
 
     /// Something worth seeing that nobody has to answer (an agent read a
@@ -115,27 +136,23 @@ final class FlashController: ObservableObject {
     }
 
     /// A key prompt outranks an agent: it times out on its own.
-    private var topKind: AlertKind? {
-        guard !activeTriggers.isEmpty else { return nil }
-        let kinds = activeTriggers.map { triggerKinds[$0] ?? .auth }
-        return kinds.contains(.auth) ? .auth : .agentWaiting
-    }
+    private var topKind: AlertKind? { ledger.topKind }
 
     /// The prompt ended. `success` = answered (key touched, password entered);
     /// `false` = cancelled or vanished without an answer.
     func resolve(_ id: String, success: Bool) {
-        guard activeTriggers.remove(id) != nil else { return }
-        watchdogTasks[id]?.cancel()
-        watchdogTasks[id] = nil
-        let kind = triggerKinds.removeValue(forKey: id) ?? .auth
+        guard let kind = ledger.end(id) else { return }
+        activeTriggers.remove(id)
+        probes[id] = nil
+        scheduleCheck()
 
         if success && kind != .auth {
             // An approved agent prompt isn't a key touch: no count, no ripple.
-            fadeAfterMinimum(celebrate: false)
+            fadeAfterMinimum(kind, celebrate: false)
             iconState = restingState()
         } else if success {
             recordTouch()
-            fadeAfterMinimum(celebrate: FlashSettings.shared.successRipple)
+            fadeAfterMinimum(kind, celebrate: FlashSettings.shared.successRipple)
             iconState = .success
             successResetTask?.cancel()
             successResetTask = Task { [weak self] in
@@ -154,10 +171,12 @@ final class FlashController: ObservableObject {
         updateRail()
     }
 
-    /// Fades the alert once it has been up `minimumAlertTime`. Only the
-    /// windows up now: an alert that starts during the wait must keep running.
-    private func fadeAfterMinimum(celebrate: Bool) {
-        let shown = alertWindows
+    /// Fades the answered kind's alert once it has been up `minimumAlertTime`.
+    /// Only the windows up now: an alert that starts during the wait must keep
+    /// running. And none while another prompt of that kind still waits: a
+    /// reminder pulse for it isn't answered yet.
+    private func fadeAfterMinimum(_ kind: AlertKind, celebrate: Bool) {
+        let shown = ledger.isWaiting(on: kind) ? [] : alertWindows.filter { $0.kind == kind }.map(\.window)
         let wait = minimumAlertTime - Date().timeIntervalSince(lastAlertAt ?? .distantPast)
         Task { [weak self] in
             if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
@@ -170,12 +189,13 @@ final class FlashController: ObservableObject {
     func resolveAll() {
         dismissAlerts()
         activeTriggers.removeAll()
-        triggerKinds.removeAll()
+        ledger.removeAll()
+        probes.removeAll()
         reminderTask?.cancel()
         reminderTask = nil
         successResetTask?.cancel()
-        watchdogTasks.values.forEach { $0.cancel() }
-        watchdogTasks.removeAll()
+        checkTask?.cancel()
+        checkTask = nil
         updateRail()
         iconState = restingState()
     }
@@ -263,14 +283,14 @@ final class FlashController: ObservableObject {
                     return ClassicFlashView(frame: frame, gradient: gradient, glowColor: glow, flashes: count)
                 }
             }
-            alertWindows.append(window)
+            alertWindows.append((window, kind))
             let name = screen.localizedName
             window.play { [weak self] in
                 // Paired with the "alert —" line above: if the app dies and
                 // this never shows, it died mid-animation, not in cleanup.
                 Log.write("[overlay] \(style.rawValue) finished on \(name)")
                 Task { @MainActor in
-                    self?.alertWindows.removeAll { $0 === window }
+                    self?.alertWindows.removeAll { $0.window === window }
                     Log.write("[overlay] window released, \(self?.alertWindows.count ?? -1) still up")
                     // The animation's done; if it's still waiting on you, the
                     // light stays on.
@@ -298,7 +318,7 @@ final class FlashController: ObservableObject {
     /// Fades any in-flight alert. The windows still clean themselves up via
     /// their `play` completion once the underlying animations finish.
     private func dismissAlerts() {
-        alertWindows.forEach { $0.fadeOut() }
+        alertWindows.forEach { $0.window.fadeOut() }
     }
 
     // MARK: Hold rail
@@ -340,14 +360,64 @@ final class FlashController: ObservableObject {
         updateRail()
     }
 
-    private func scheduleWatchdog(_ id: String, timeout: Duration) {
-        watchdogTasks[id]?.cancel()
-        watchdogTasks[id] = Task { [weak self] in
-            try? await Task.sleep(for: timeout)
-            guard !Task.isCancelled, let self, self.activeTriggers.contains(id) else { return }
-            Log.write("[controller] '\(id)' never resolved within \(timeout) — clearing so it can rearm")
-            self.resolve(id, success: false)
+    // MARK: Checks
+
+    private static var screenIsLocked: Bool {
+        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+        return session["CGSSessionScreenIsLocked"] as? Bool ?? false
+    }
+
+    /// Sleeps until the ledger's next check is due, then runs the checks.
+    private func scheduleCheck() {
+        checkTask?.cancel()
+        checkTask = nil
+        guard let next = ledger.nextCheck else { return }
+        checkTask = Task { [weak self] in
+            let wait = next.timeIntervalSinceNow
+            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+            guard !Task.isCancelled else { return }
+            self?.runChecks(reason: nil)
         }
+    }
+
+    /// Asks each prompt that's due whether it's still up. One that is gets
+    /// another interval; one that isn't, or whose engine can't say, is
+    /// cleared so its id can alert again. Wall-clock based, so after a sleep
+    /// everything overdue is checked at once.
+    fileprivate func runChecks(reason: String?) {
+        let now = Date()
+        if let reason, !ledger.isEmpty { Log.write("[controller] \(reason): checking \(ledger.prompts.count) waiting prompt(s)") }
+        for (id, probed) in ledger.due(at: now) {
+            let up = Int(ledger.prompts[id].map { now.timeIntervalSince($0.began) } ?? 0)
+            if probed, let probe = probes[id], probe.isUp() {
+                ledger.stillUp(id, at: now)
+                Log.write("[controller] '\(id)' still waiting after \(up)s — light stays on")
+            } else {
+                Log.write("[controller] '\(id)' \(probed ? "is gone without an answer" : "never resolved") after \(up)s — clearing so it can rearm")
+                probes[id]?.abandoned()
+                resolve(id, success: false)
+            }
+        }
+        scheduleCheck()
+    }
+
+    /// Back at the desk (screens woke, screen unlocked): whatever is still
+    /// waiting pulses again and the rail is redrawn, since an alert that
+    /// played to a sleeping display was never seen. Overdue checks run
+    /// first, so nothing that ended while asleep comes back. Not while the
+    /// lock screen is up: the overlay can't draw over it, and the unlock
+    /// that follows is the moment you can see it.
+    fileprivate func showAgain(reason: String) {
+        runChecks(reason: nil)
+        guard let kind = topKind, !Self.screenIsLocked,
+              Date().timeIntervalSince(lastShownAgain) > 2 else { return }
+        lastShownAgain = Date()
+        Log.write("[controller] \(reason): still waiting on \(kind.rawValue), showing it again")
+        pulseAll(kind: kind)
+        railWindows.forEach { $0.retire() }
+        railWindows.removeAll()
+        railKind = nil
+        updateRail()
     }
 
     private func scheduleReminder() {

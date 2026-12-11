@@ -1,4 +1,5 @@
 import SwiftUI
+import FlashCore
 
 /// What a left-click on the menu-bar shield opens. It replaces the old plain
 /// NSMenu: live status with an on/off switch, today's touches, a quick style

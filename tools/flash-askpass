@@ -46,7 +46,7 @@ if [[ "${SSH_ASKPASS_PROMPT:-}" == "none" ]]; then
     # prompt.end leaves the alert up until Flash's 45s watchdog.
     sleeper=""
     trap 'kill ${sleeper:-} 2>/dev/null; notify event=prompt.end id="$id" ok=1; exit 0' TERM INT HUP
-    notify event=prompt.begin id="$id" kind=touch
+    notify event=prompt.begin id="$id" kind=touch pid=$$
     sleep 120 &
     sleeper=$!
     wait "$sleeper"
@@ -58,7 +58,8 @@ fi
 esc="$(printf '%s' "$prompt" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | awk 'NR > 1 { printf "\\n" } { printf "%s", $0 }')"
 title="Flash — git is waiting on you"
 
-notify event=prompt.begin id="$id" kind="$kind"
+# pid: Flash keeps the light on for as long as this script (the dialog) runs.
+notify event=prompt.begin id="$id" kind="$kind" pid=$$
 
 # ── Confirm: yes / no ────────────────────────────────────────────────────
 if [[ "${SSH_ASKPASS_PROMPT:-}" == "confirm" ]]; then

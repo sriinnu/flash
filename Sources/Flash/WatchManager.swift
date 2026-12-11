@@ -1,4 +1,5 @@
 import Foundation
+import FlashCore
 
 /// Owns every detection engine (FIDO sniffer, signing signals, event inbox,
 /// auth-prompt watcher, repo activity) and starts/stops them as one.
@@ -21,7 +22,12 @@ final class WatchManager: ObservableObject {
 
         let sniffer = FidoSniffer.shared
         sniffer.onTouchNeeded = {
-            Task { @MainActor in FlashController.shared.trigger("fido") }
+            Task { @MainActor in
+                FlashController.shared.trigger("fido", probe: PromptProbe(
+                    isUp: { FidoSniffer.shared.isTouchPending },
+                    abandoned: { FidoSniffer.shared.abandon() }
+                ))
+            }
         }
         sniffer.onTouchResolved = { success in
             Task { @MainActor in FlashController.shared.resolve("fido", success: success) }

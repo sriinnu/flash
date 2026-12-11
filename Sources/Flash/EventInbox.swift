@@ -1,4 +1,5 @@
 import Foundation
+import FlashCore
 
 /// Flash's one door for outside events. Scripts (`flash-notify`, and through
 /// it `flash-askpass` and the git hooks) drop a small `key=value` file into
@@ -136,7 +137,17 @@ enum InboxRouter {
             // An agent asking for approval (Ribhu, or any agent without
             // Claude-style hooks) gets the agent look, not the key look.
             let agentApproval = kind == "agent-approval"
-            FlashController.shared.trigger("prompt:\(id)", kind: agentApproval ? .agentWaiting : .auth)
+            // A helper that lives exactly as long as its prompt (flash-askpass)
+            // sends its pid: the light then stays on until that process ends.
+            var probe: PromptProbe?
+            if let raw = fields["pid"], let pid = Int32(raw) {
+                guard let helper = ProcessIdentity(pid: pid) else {
+                    Log.write("[inbox] prompt.begin id=\(id): pid \(pid) already exited, nothing is waiting")
+                    return
+                }
+                probe = PromptProbe(isUp: { helper.isAlive })
+            }
+            FlashController.shared.trigger("prompt:\(id)", kind: agentApproval ? .agentWaiting : .auth, probe: probe)
             ActivityLog.shared.record(ActivityEvent(
                 kind: agentApproval ? .agentWaiting : .prompt,
                 repo: fields["cwd"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0).lastPathComponent },

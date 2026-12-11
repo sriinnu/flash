@@ -85,7 +85,12 @@ final class AuthPromptWatcher {
             let label = Self.owners[owner] ?? owner
             let shape = geometry[owner] ?? "?"
             appeared[owner] = Date()
-            Task { @MainActor in FlashController.shared.trigger("auth:\(owner)") }
+            // Probed: the light stays on for as long as the dialog does.
+            Task { @MainActor in
+                FlashController.shared.trigger("auth:\(owner)", probe: PromptProbe(isUp: {
+                    AuthPromptWatcher.shared.isUp(owner)
+                }))
+            }
             // The asker is blocked until the dialog goes, so it's still in the
             // process table; read it off the main queue (a sysctl per parent).
             probeQueue.async {
@@ -119,6 +124,12 @@ final class AuthPromptWatcher {
         }
 
         present = now
+    }
+
+    /// Whether `owner`'s dialog was on screen at the last poll. Main queue,
+    /// like the poll itself.
+    func isUp(_ owner: String) -> Bool {
+        timer != nil && present.contains(owner)
     }
 
     /// "420×180 at 510,300, alpha 1, layer 2147483631": logged with every
