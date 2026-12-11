@@ -1,4 +1,5 @@
 import Dispatch
+import FlashCore
 import Foundation
 
 /// Catches SSH-commit-signing touch requests via SIGUSR1/SIGUSR2 from

@@ -1,4 +1,5 @@
 import SwiftUI
+import FlashCore
 
 enum FlashColor: String, CaseIterable, Identifiable {
     // Order = swatch order. The original four keep their raw values so
@@ -127,16 +128,8 @@ enum AlertStyle: String, CaseIterable, Identifiable {
     }
 }
 
-/// What an alert is about. Each kind has its own motion and colour, so you
-/// know what happened before reading anything. `.auth` is the original
-/// alert and keeps the original settings keys.
-enum AlertKind: String, CaseIterable, Identifiable {
-    case auth          // security key, keychain, Touch ID, PIN: needs you
-    case agentWaiting  // an agent is blocked on your approval
-    case secretAccess  // an agent read a secret without asking; plays once
-
-    var id: String { rawValue }
-
+/// How each `AlertKind` (FlashCore) reads and looks in Settings.
+extension AlertKind {
     var label: String {
         switch self {
         case .auth: return "Key or password needed"

@@ -1,4 +1,5 @@
 import SwiftUI
+import FlashCore
 import AppKit
 import ServiceManagement
 
