@@ -43,20 +43,30 @@ enum TerminalNavigation: String, Sendable {
             tell application id "com.apple.Terminal"
                 with timeout of 3 seconds
                     set matchesFound to 0
-                    repeat with winRef in (get windows)
-                        repeat with tabRef in (get tabs of winRef)
-                            if (tty of tabRef) is "\(device)" then
-                                set targetWindow to contents of winRef
-                                set targetTab to contents of tabRef
-                                set matchesFound to matchesFound + 1
-                            end if
-                        end repeat
+                    repeat with windowNumber in (get id of every window)
+                        set candidateID to contents of windowNumber
+                        if candidateID is not missing value then
+                            set devices to {}
+                            try
+                                set devices to (get tty of every tab of window id candidateID)
+                            on error number -1728
+                                -- A window without tabs or one that closed while scanning.
+                            end try
+                            repeat with tabNumber from 1 to (count of devices)
+                                if (item tabNumber of devices) is "\(device)" then
+                                    set targetID to candidateID
+                                    set targetIndex to tabNumber as integer
+                                    set matchesFound to matchesFound + 1
+                                end if
+                            end repeat
+                        end if
                     end repeat
                     if matchesFound is not 1 then return false
-                    if (tty of targetTab) is not "\(device)" then return false
-                    set selected tab of targetWindow to targetTab
-                    set miniaturized of targetWindow to false
-                    set frontmost of targetWindow to true
+                    if (tty of tab targetIndex of window id targetID) is not "\(device)" then return false
+                    set selected of tab targetIndex of window id targetID to true
+                    if (tty of selected tab of window id targetID) is not "\(device)" then return false
+                    set miniaturized of window id targetID to false
+                    set frontmost of window id targetID to true
                     activate
                     return true
                 end timeout

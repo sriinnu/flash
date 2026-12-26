@@ -101,6 +101,10 @@ Reduce Motion and reminder escalation force Classic automatically. Nothing to do
 
 ## Releasing
 
+Test the signed candidate before tagging. With two simultaneous prompts, switch from Apple Terminal to Ghostty and back. Leave a Terminal utility window open during the test. Flash must skip windows without tabs, find a single matching device and confirm the selected tab. Run `make test` to exercise the search with missing windows, unavailable tabs and duplicate devices without requesting Automation permission.
+
+If publication stops after a tag was pushed, verify that GitHub has no release for that tag. Keep the tag intact. A code fix needs a new signed version. The published changelog starts at the last GitHub release on this branch so an unpublished tag cannot hide changes.
+
 Version lives in **one place**: `CFBundleShortVersionString` in `Resources/Info.plist`. The build number is `git rev-list --count HEAD`.
 
 ```sh

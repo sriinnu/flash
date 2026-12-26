@@ -34,7 +34,7 @@ It also keeps an **activity log** of commits, pushes, prompts and agent requests
 
 ## Find a waiting prompt
 
-Hover over the menu-bar icon to see the waiting app when Flash can identify it. Click to bring a single dialog or its host app forward. If several prompts are waiting, pick one from the menu. **Shift-click** always opens the menu. **Option-click** opens Logs.
+When an agent needs approval, look for the **purple hand** in the Mac menu bar. Hover over it to see the waiting app when Flash can identify it. Click once to go to a single prompt. If several prompts are waiting, pick one from the menu. **Shift-click** always opens the menu. **Option-click** opens Logs.
 
 For local agents in Ghostty or Apple Terminal, Flash uses the terminal device (for example, `ttys003`) to find the exact tab, including the pane in a Ghostty split. Two tabs can share a project and command. If the original session closes or the match is ambiguous, Flash won't guess.
 

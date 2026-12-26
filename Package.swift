@@ -27,5 +27,9 @@ let package = Package(
             dependencies: ["FlashCore"],
             path: "Tests/FlashCoreTests"
         ),
+        .testTarget(
+            name: "FlashTests",
+            dependencies: ["Flash"]
+        ),
     ]
 )
