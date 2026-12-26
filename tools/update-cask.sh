@@ -108,8 +108,20 @@ if [[ "$branch_b64" != "$(b64)" ]]; then
     say "committed $CASK_PATH on $BRANCH (signed by GitHub)"
 fi
 
-# Open the PR (or find the one a previous run opened), then squash it in.
-pr="$(gh api "repos/$TAP_REPO/pulls?head=${TAP_REPO%%/*}:$BRANCH&state=open" --jq '.[0].number // empty')"
+# A retry may find a branch that changed after the previous run.
+verify_cask() {
+    local sha="$1" contents
+    [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || die "missing commit for $TAP_REPO"
+    [[ "$(gh api "repos/$TAP_REPO/commits/$sha" --jq '.commit.verification.verified')" == true ]] \
+        || die "unverified tap commit $sha"
+    contents="$(gh api "repos/$TAP_REPO/contents/$CASK_PATH?ref=$sha" --jq .content | tr -d '\n')"
+    [[ "$contents" == "$(b64)" ]] || die "unexpected $CASK_PATH at $sha"
+}
+head="$(gh api "repos/$TAP_REPO/git/ref/heads/$BRANCH" --jq .object.sha)"
+verify_cask "$head"
+
+# Open the PR (or find the one a previous run opened), then squash only the verified head.
+pr="$(gh api "repos/$TAP_REPO/pulls?head=${TAP_REPO%%/*}:$BRANCH&base=main&state=open" --jq '.[0].number // empty')"
 if [[ -z "$pr" ]]; then
     pr="$(gh api -X POST "repos/$TAP_REPO/pulls" \
         -f title="$TITLE" -f head="$BRANCH" -f base=main \
@@ -117,7 +129,9 @@ if [[ -z "$pr" ]]; then
         --jq .number)"
 fi
 say "PR #$pr"
-gh api -X PUT "repos/$TAP_REPO/pulls/$pr/merge" -f merge_method=squash >/dev/null \
-    || die "couldn't merge $TAP_REPO#$pr — merge it by hand"
-gh api -X DELETE "repos/$TAP_REPO/git/refs/heads/$BRANCH" >/dev/null 2>&1 || true
+files="$(gh api "repos/$TAP_REPO/pulls/$pr/files" --jq '.[] | .filename, (.previous_filename // empty)')"
+[[ "$files" == "$CASK_PATH" ]] || die "unexpected files in $TAP_REPO#$pr"
+merged="$(gh api -X PUT "repos/$TAP_REPO/pulls/$pr/merge" -f merge_method=squash -f sha="$head" \
+    --jq 'select(.merged) | .sha')" || die "couldn't merge $TAP_REPO#$pr — check the PR and retry"
+verify_cask "$merged"
 echo "published flash $VERSION to $TAP_REPO (#$pr)"

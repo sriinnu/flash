@@ -36,7 +36,9 @@ It also keeps an **activity log** of commits, pushes, prompts and agent requests
 
 Hover over the menu-bar icon to see the waiting app when Flash can identify it. Click to bring a single dialog or its host app forward. If several prompts are waiting, pick one from the menu. **Shift-click** always opens the menu. **Option-click** opens Logs.
 
-For local agents in Ghostty or Apple Terminal, Flash uses the terminal device (for example, `ttys003`) to find the exact tab, including the pane in a Ghostty split. Two tabs can share a project and command. If the original session closes or the match is ambiguous, Flash won't guess. The first jump may ask for macOS Automation access. You can review it in **System Settings → Privacy & Security → Automation**.
+For local agents in Ghostty or Apple Terminal, Flash uses the terminal device (for example, `ttys003`) to find the exact tab, including the pane in a Ghostty split. Two tabs can share a project and command. If the original session closes or the match is ambiguous, Flash won't guess.
+
+The first time you select a prompt in each terminal app, macOS may ask whether Flash can control that app. Choose **Allow** to enable the jump. If you declined, open **System Settings → Privacy & Security → Automation**, expand **Flash**, enable the terminal you use, then click the waiting prompt again. If Flash isn't listed, select a live terminal prompt first. You can run `tty` in the tab to compare its device with the one in Flash.
 
 Other editors support app focus only. Flash doesn't select individual tmux panes or remote sessions. A security key alone may not identify the requester. Flash leaves those entries in the menu without a jump action. Focusing a prompt never answers it.
 
