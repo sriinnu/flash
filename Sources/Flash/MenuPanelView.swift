@@ -30,6 +30,7 @@ struct MenuPanelView: View {
     @ObservedObject var flash: FlashController
     @ObservedObject var watch: WatchManager
     @ObservedObject var activity: ActivityLog
+    let closePanel: () -> Void
     let openSettings: () -> Void
     let openActivity: () -> Void
     let openLogs: () -> Void
@@ -43,6 +44,36 @@ struct MenuPanelView: View {
             statusHeader
                 .padding(14)
             Divider()
+            if !flash.destinations.isEmpty {
+                if let issue = flash.navigationIssue {
+                    Text(issue).font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true).padding(10)
+                }
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(flash.destinations) { wait in
+                            let available = wait.target() != nil
+                            Button {
+                                Task { if await flash.follow(wait) { closePanel() } }
+                            } label: {
+                                HStack {
+                                    Text(wait.label).lineLimit(1)
+                                    Spacer()
+                                    if available { Image(systemName: "arrow.up.forward.app") }
+                                }
+                                .padding(.horizontal, 14)
+                                .frame(height: 32)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!available)
+                            .help(available ? "Go to " + wait.label : "No application window available")
+                        }
+                    }
+                }
+                .frame(height: CGFloat(min(3, flash.destinations.count) * 32))
+                Divider()
+            }
             stats
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
@@ -248,6 +279,13 @@ struct ActivityRow: View {
     let event: ActivityEvent
     /// "14:32" instead of "4m ago": the week view is grouped by day already.
     var absoluteTime = false
+    @State private var copied = false
+
+    private func copy(_ text: String) {
+        let board = NSPasteboard.general
+        board.prepareForNewContents(with: .currentHostOnly)
+        copied = board.setString(text, forType: .string)
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -270,9 +308,31 @@ struct ActivityRow: View {
 
             Spacer(minLength: 4)
 
+            if event.command != nil || event.actor.isAgent {
+                let label = event.command == nil ? "Copy summary" : "Copy redacted command"
+                Button { copy(event.command ?? event.summary) } label: {
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        .frame(width: 20, height: 20)
+                }
+                .buttonStyle(.plain)
+                .help(label)
+                .accessibilityLabel(label)
+            }
             if event.actor != .unknown {
                 ActorChip(actor: event.actor)
             }
+        }
+        .contentShape(Rectangle())
+        .contextMenu {
+            if let command = event.command {
+                Button("Copy Command") { copy(command) }
+            }
+            Button("Copy Summary") { copy(event.summary) }
+        }
+        .task(id: copied) {
+            guard copied else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            if !Task.isCancelled { copied = false }
         }
     }
 
