@@ -227,6 +227,12 @@ fi
 NOTES="$DIST/RELEASE_NOTES.md"
 PREV_TAG="$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || git describe --tags --abbrev=0 2>/dev/null || true)"
 [[ "$PREV_TAG" == "$TAG" ]] && PREV_TAG=""
+# An immutable tag can outlive a cancelled run. Include everything since
+# the last published release when it belongs to this line of development.
+if [[ $PUBLISH -eq 1 ]] && latest="$(gh release view --json tagName --jq .tagName)" &&
+    [[ -n "$latest" && "$latest" != "$TAG" ]] && git merge-base --is-ancestor "refs/tags/$latest" HEAD; then
+    PREV_TAG="refs/tags/$latest"
+fi
 {
     echo "## Install"
     echo
