@@ -419,7 +419,7 @@ final class FlashController: ObservableObject {
         checkTask?.cancel()
         checkTask = nil
         guard let next = ledger.nextCheck else { return }
-        checkTask = Task { [weak self] in
+        checkTask = Task { @MainActor [weak self] in
             let wait = next.timeIntervalSinceNow
             if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
             guard !Task.isCancelled else { return }
