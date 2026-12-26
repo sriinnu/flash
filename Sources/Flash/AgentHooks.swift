@@ -33,7 +33,7 @@ enum AgentHookRouter {
     ]
 
     /// The two halves of a wait arrive in either order, a moment apart.
-    private static var pendingSummary: [String: (text: String, at: Date)] = [:]
+    private static var pendingSummary: [String: (text: String, command: String?, at: Date)] = [:]
     private static var waitEntry: [String: (id: UUID, at: Date)] = [:]
     /// Calls put to you, per session, by fingerprint.
     private static var askedYou: [String: [String: Date]] = [:]
@@ -43,34 +43,53 @@ enum AgentHookRouter {
               let session = payload["session_id"] as? String else { return }
         let repo = (payload["cwd"] as? String).map { URL(fileURLWithPath: $0).lastPathComponent }
 
+        pendingSummary = pendingSummary.filter { Date().timeIntervalSince($0.value.at) < 10 }
         switch event {
         case "PermissionRequest":
             let call = ToolCall(payload)
             askedYou[session, default: [:]][call.fingerprint] = Date()
             if let entry = waitEntry[session], Date().timeIntervalSince(entry.at) < 10 {
-                ActivityLog.shared.updateSummary(id: entry.id, to: call.summary)
+                ActivityLog.shared.updateSummary(id: entry.id, to: call.summary, command: call.copyableCommand)
             } else {
-                pendingSummary[session] = (call.summary, Date())
+                pendingSummary[session] = (call.summary, call.copyableCommand, Date())
             }
 
         case "Notification":
             guard let type = payload["notification_type"] as? String, waitingTypes.contains(type) else { return }
             var summary = payload["message"] as? String ?? "Claude is waiting on you"
+            var command: String?
             if let pending = pendingSummary.removeValue(forKey: session),
                Date().timeIntervalSince(pending.at) < 10 {
                 summary = pending.text
+                command = pending.command
             }
             Log.write("[agent] waiting (\(type)) in \(repo ?? "?"): \(summary)")
-            FlashController.shared.trigger(waitID(session), kind: .agentWaiting)
+            var origin: PromptOrigin?
+            if let pid = payload["flash_parent_pid"] as? Int32,
+               let parent = ProcessIdentity(pid: pid),
+               parent.started == payload["flash_parent_start"] as? UInt64 {
+                origin = PromptDestination.origin(from: pid)
+            }
+            let key = waitID(session)
+            let label = ["Claude", repo].compactMap { $0 }.joined(separator: " · ")
+            FlashController.shared.trigger(key, kind: .agentWaiting,
+                destination: PromptDestination(id: key, label: label, host: origin?.host, terminal: origin?.terminal))
             setWaiting(session, true)
             let entry = ActivityEvent(kind: .agentWaiting, repo: repo, ref: nil, summary: summary,
-                                      sha: nil, date: Date(), actor: .agent("Claude"))
+                                      sha: nil, date: Date(), actor: .agent("Claude"), command: command)
             ActivityLog.shared.record(entry)
             waitEntry[session] = (entry.id, Date())
 
         case "PostToolUse":
-            finishWait(session, success: true)
             let call = ToolCall(payload)
+            // A parallel tool in the same session can finish while approval
+            // is pending. Never replace a known request with another command.
+            if let entry = waitEntry[session], let command = call.copyableCommand,
+               let row = ActivityLog.shared.events.first(where: { $0.id == entry.id }),
+               row.command == nil && row.summary == call.summary {
+                ActivityLog.shared.updateSummary(id: entry.id, to: call.summary, command: command)
+            }
+            finishWait(session, success: true)
             let printed = OutputVerdict(payload[HookPayload.verdictKey])?.label
             let match = call.secretMatch
             guard match != nil || printed != nil else { return }
@@ -94,7 +113,7 @@ enum AgentHookRouter {
                 kind: .secretAccess, repo: repo, ref: nil,
                 summary: ([call.summary] + details + (identity?.model.map { [AgentIdentity.displayName($0)] } ?? []))
                     .joined(separator: " · "),
-                sha: nil, date: Date(), actor: .agent(who)))
+                sha: nil, date: Date(), actor: .agent(who), command: call.copyableCommand))
             // You already saw a prompted read; a printed secret is in the
             // agent's transcript now, so that one flashes either way.
             if !yours || printed != nil { FlashController.shared.notice(.secretAccess) }
@@ -116,6 +135,7 @@ enum AgentHookRouter {
     private static func waitID(_ session: String) -> String { "agent:\(session)" }
 
     private static func finishWait(_ session: String, success: Bool) {
+        pendingSummary[session] = nil
         guard waitEntry.removeValue(forKey: session) != nil else { return }
         setWaiting(session, false)
         FlashController.shared.resolve(waitID(session), success: success)

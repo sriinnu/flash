@@ -32,6 +32,16 @@ Each kind has its own look, so you know what happened before reading anything: y
 
 It also keeps an **activity log** of commits, pushes, prompts and agent requests, with agent vs you, for 7 days. The panel shows the latest; **All** opens the week. The log never flashes.
 
+## Find a waiting prompt
+
+Hover over the menu-bar icon to see the waiting app when Flash can identify it. Click to bring a single dialog or its host app forward. If several prompts are waiting, pick one from the menu. **Shift-click** always opens the menu. **Option-click** opens Logs.
+
+For local agents in Ghostty or Apple Terminal, Flash uses the terminal device (for example, `ttys003`) to find the exact tab, including the pane in a Ghostty split. Two tabs can share a project and command. If the original session closes or the match is ambiguous, Flash won't guess. The first jump may ask for macOS Automation access. You can review it in **System Settings → Privacy & Security → Automation**.
+
+Other editors support app focus only. Flash doesn't select individual tmux panes or remote sessions. A security key alone may not identify the requester. Flash leaves those entries in the menu without a jump action. Focusing a prompt never answers it.
+
+In recent activity or **All**, use the copy icon on an agent row. For Bash commands received during this session, Flash copies the command on this Mac with recognized secrets masked, including lines cut off in the preview. After a restart or when the agent supplied only a description, the action is **Copy Summary**. A request for approval does not prove a command ran. Review copied text before sharing or running it.
+
 ## Install
 
 ```sh
@@ -93,7 +103,8 @@ Add this to `~/.claude/settings.json` (merge into an existing `"hooks"` block):
 
 | | |
 |---|---|
-| Left-click icon | Status, touches today, recent activity, style switcher, tests |
+| Left-click icon | Focus a single known prompt or open the menu |
+| Shift-click icon | Always open the menu, including recent activity and tests |
 | Right-click icon | Plain menu |
 | Settings (⌘,) | **Alerts** (style, 13 colours, reminders) · **Detection** (prompts, ssh, activity folders) · **About** |
 | Logs | `~/Library/Logs/Flash.log`, also live in the app: **⌥-click** the menu-bar shield, or `open flash://logs`. The **Audit** view (`open "flash://logs?view=audit"`) shows only secret access, keychain dialogs, the hook inbox and ssh; `?tag=agent` picks one engine. Scrolling back pauses Follow (macOS 15+) |

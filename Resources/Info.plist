@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Flash needs permission to select the terminal tab waiting for you when you click a prompt.</string>
     <key>CFBundleName</key>
     <string>Flash</string>
     <key>CFBundleExecutable</key>

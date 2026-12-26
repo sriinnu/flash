@@ -1,5 +1,6 @@
 import Foundation
 import IOKit.hid
+import FlashCore
 
 /// Sniffs CTAPHID traffic on any FIDO security key (Titan, YubiKey, …) by
 /// opening the key's HID interface non-exclusively, alongside whichever app
@@ -10,15 +11,15 @@ final class FidoSniffer {
 
     static let shared = FidoSniffer()
 
-    /// Called on the main runloop.
-    var onTouchNeeded: (() -> Void)?
+    /// Called on the main runloop. A replacement must retire the old alert first.
+    var onTouchNeeded: ((_ replacing: Bool) -> Void)?
     /// `true` = the key was touched / request answered. `false` = cancelled or key unplugged.
     var onTouchResolved: ((Bool) -> Void)?
 
     private var manager: IOHIDManager?
     private var devices: [IOHIDDevice] = []
     private var buffers: [UnsafeMutablePointer<UInt8>] = []
-    private var waiting = false
+    private var touch = FidoTouch()
 
     // FIDO HID usage page / usage (same for every FIDO1/2 key).
     private let usagePageFIDO = 0xF1D0
@@ -70,7 +71,7 @@ final class FidoSniffer {
         devices.removeAll()
         buffers.forEach { $0.deallocate() }
         buffers.removeAll()
-        waiting = false
+        touch.end()
         log("stopped")
     }
 
@@ -100,8 +101,7 @@ final class FidoSniffer {
     private func detach(_ device: IOHIDDevice) {
         devices.removeAll { $0 == device }
         log("key unplugged")
-        if devices.isEmpty && waiting {
-            waiting = false
+        if devices.isEmpty && touch.end() {
             onTouchResolved?(false)
         }
     }
@@ -122,26 +122,38 @@ final class FidoSniffer {
         switch cmd {
         case cmdKeepalive:
             let status = report[base + 7]
-            if status == statusUPNeeded, !waiting {
-                waiting = true
-                log("UP_NEEDED — touch requested ⚡")
-                onTouchNeeded?()
-            }
+            guard status == statusUPNeeded else { break }
+            let update = touch.keepalive(at: .now)
+            guard update != .continued else { return }
+            log("UP_NEEDED — touch requested ⚡")
+            onTouchNeeded?(update == .replaced)
         case cmdCBOR, cmdMSG:
-            if waiting {
-                waiting = false
+            if touch.end() {
                 log("response received — touch done ✅")
                 onTouchResolved?(true)
             }
         case cmdError:
-            if waiting {
-                waiting = false
+            if touch.end() {
                 log("request cancelled")
                 onTouchResolved?(false)
             }
         default:
             break
         }
+    }
+
+    /// Whether a touch is still pending: waiting, and keepalives still
+    /// arriving. They stop when the request ends some way we didn't see,
+    /// such as libfido2 seizing the key mid-request (it evicts us).
+    var isTouchPending: Bool {
+        touch.isPending(at: .now)
+    }
+
+    /// Flash gave up on the touch it was told about: forget it, so the next
+    /// UP_NEEDED alerts instead of being taken for the same request.
+    func abandon() {
+        guard touch.end() else { return }
+        log("touch request went quiet without an answer — rearmed")
     }
 
     private func log(_ message: String) {

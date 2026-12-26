@@ -22,7 +22,7 @@ bundle: build
 	cp -R tools/git-hooks $(APP)/Contents/Resources/git-hooks
 	# Helper first: signing the bundle doesn't sign other executables in MacOS/.
 	codesign --force --sign - $(APP)/Contents/MacOS/flash-agent-hook
-	codesign --force --sign - $(APP)
+	codesign --force --sign - --entitlements Resources/Flash.entitlements $(APP)
 	@echo "build $$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' $(APP)/Contents/Info.plist)"
 
 # FlashCore: redaction, secret patterns, hook payload filtering.

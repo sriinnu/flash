@@ -51,6 +51,12 @@ struct ActivityEvent: Identifiable, Equatable, Codable {
     let sha: String?       // full sha — what hook attributions match on
     let date: Date
     var actor: Actor
+
+    // Activity history stores only the short summary. Never persist full commands.
+    var command: String? = nil
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, repo, ref, summary, sha, date, actor
+    }
 }
 
 /// The menu-bar panel's "what just happened" list. Oversight, not alerting:
@@ -113,9 +119,10 @@ final class ActivityLog: ObservableObject {
 
     /// Agent hooks can arrive in either order: the "waiting" notification
     /// first, the details of what it asked a moment later.
-    func updateSummary(id: UUID, to summary: String) {
+    func updateSummary(id: UUID, to summary: String, command: String?) {
         guard let i = events.firstIndex(where: { $0.id == id }) else { return }
         events[i].summary = Redact.text(summary)
+        events[i].command = command
         save()
     }
 

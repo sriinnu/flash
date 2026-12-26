@@ -141,14 +141,16 @@ if [[ -n "${DEVELOPER_ID:-}" ]]; then
     # Helper first: signing the bundle doesn't sign other executables in
     # MacOS/, and notarization rejects an unsigned one.
     for code in "$APP/Contents/MacOS/flash-agent-hook" "$APP"; do
-        codesign --force --timestamp --options runtime \
+        ENTITLEMENTS=()
+        if [[ "$code" == "$APP" ]]; then ENTITLEMENTS=(--entitlements Resources/Flash.entitlements); fi
+        codesign --force --timestamp --options runtime ${ENTITLEMENTS[@]+"${ENTITLEMENTS[@]}"} \
             ${KEYCHAIN_ARGS[@]+"${KEYCHAIN_ARGS[@]}"} --sign "$DEVELOPER_ID" "$code"
     done
     SIGNED=1
 else
     say "no DEVELOPER_ID — ad-hoc signing (users will need to approve first launch)"
     codesign --force --sign - "$APP/Contents/MacOS/flash-agent-hook"
-    codesign --force --sign - "$APP"
+    codesign --force --sign - --entitlements Resources/Flash.entitlements "$APP"
     SIGNED=0
 fi
 codesign --verify --strict --verbose=2 "$APP"

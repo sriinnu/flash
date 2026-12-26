@@ -49,6 +49,11 @@ let identity = AgentIdentity(
     model: AgentIdentity.transcriptPath(for: payload).flatMap(AgentIdentity.lastModel(transcriptAt:)),
     provider: AgentIdentity.claudeProvider(environment))
 forwarded[AgentIdentity.payloadKey] = identity.dictionary
+// A notification often outlives the short-lived hook shell.
+if let parent = PromptOrigin.hookSource(from: getppid()) {
+    forwarded["flash_parent_pid"] = parent.pid
+    forwarded["flash_parent_start"] = parent.started
+}
 
 guard let output = try? JSONSerialization.data(withJSONObject: forwarded) else { exit(0) }
 

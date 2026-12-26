@@ -29,7 +29,7 @@ Both diagrams in this guide are drawn with inkline: edit `docs/*.html`, then re-
 | File | What lives there |
 |---|---|
 | `FlashApp.swift` | App entry, `AppDelegate`: status item, popover, right-click menu, singleton guard, crash breadcrumbs |
-| `FlashController.swift` | Trigger state, watchdog, reminders/escalation, touch stats, spawns overlay windows |
+| `FlashController.swift` | Alerts, prompt checks (`PromptProbe`), wake and unlock, reminders, touch stats, overlay windows |
 | `FlashOverlay.swift` | `OverlayWindow`, `OverlayView` base + shared helpers, `BorderGeometry`, Classic, Comet, SuccessRipple |
 | `AlertEffects.swift` | Marquee, Target lock, Heartbeat |
 | `MenuPanelView.swift` | Left-click popover |
@@ -49,7 +49,7 @@ Both diagrams in this guide are drawn with inkline: edit `docs/*.html`, then re-
 | `tools/git-ssh-keygen-flash` | `gpg.ssh.program` wrapper, shipped in `Contents/Resources` |
 | `tools/flash-notify` | The one client for the inbox; works out agent vs you from the process tree |
 | `AgentHooks.swift` | `AgentHookRouter`: Claude Code hook JSON → agent-waiting alert, secret-access notice ("printed …" from the hook's verdict), log |
-| `FlashCore/` | Shared by the app and the hook binary, no AppKit. `Redact` (secret shapes → `[REDACTED kind]`), `ToolCall` (per-tool targets, named secret rules, keychain item, summary cut around the match), `DataMask` (blanks text that's only written, so rules see what runs), `AgentIdentity` (model from the transcript, provider from Claude Code's env), `GitRepo` (name, branch, remotes from `.git`, worktree-aware), `KeychainAttribution` (which client process is blocked on a dialog, and who started it), `LogScope` (all / audit / one tag), `HookPayload` (what's forwarded; drops `tool_response` for an `OutputVerdict`). Tests: `make test` |
+| `FlashCore/` | Shared by the app and the hook binary, no AppKit. `Redact` (secret shapes → `[REDACTED kind]`), `ToolCall` (per-tool targets, named secret rules, keychain item, summary cut around the match), `DataMask` (blanks text that's only written, so rules see what runs), `AgentIdentity` (model from the transcript, provider from Claude Code's env), `GitRepo` (name, branch, remotes from `.git`, worktree-aware), `KeychainAttribution` (which client process is blocked on a dialog, and who started it), `LogScope` (all / audit / one tag), `HookPayload` (what's forwarded; drops `tool_response` for an `OutputVerdict`), `PromptLedger` (what's waiting and when to check it), `ProcessIdentity` (pid plus start time, so a reused pid isn't the same process), `AlertKind`. Tests: `make test` |
 | `FlashAgentHook/main.swift` | The hook binary, `Contents/MacOS/flash-agent-hook`: stdin JSON → filter → sanitize → 0600 `.hook` file in the inbox; adds `flash_agent` (model, provider) |
 | `ActivityView.swift` | The Flash Activity window: 7 days, grouped by day |
 | `LogsView.swift` | The Flash Logs window: live Flash.log, scope picker (all, Audit, one engine), text filter, Follow (paused by scrolling back on macOS 15+), Copy |
@@ -68,7 +68,8 @@ Both diagrams in this guide are drawn with inkline: edit `docs/*.html`, then re-
 
 - **FidoSniffer** opens keys non-exclusively and watches for `KEEPALIVE` with status `UP_NEEDED`. A response packet means the key was touched; `ERROR` means it was cancelled. Some HID stacks prepend a report-ID byte, so the parser checks offset 0 and then offset 1.
 - **SSH signing:** libfido2 *seizes* the device (`kIOHIDOptionsTypeSeizeDevice`) during a signature, which evicts the sniffer. That's why signing has its own signal path through the wrapper.
-- The **watchdog** clears any trigger that never resolves within 45s. Without it, a crashed helper would leave its id "active" forever and silently swallow every future alert.
+- **Prompt checks** keep the light honest both ways. Every waiting prompt is checked 45s after it starts (agents: 10 min), then once per interval. If its engine can say it's still up, it stays on: the dialog watcher checks the owner is still on screen, the sniffer checks keepalives are still arriving, and an inbox prompt with a `pid` checks that process is still running. If the engine can't say, or says it's gone, the prompt is cleared so its id can alert again; without that, a crashed helper would leave its id "active" forever and swallow every later alert. The state lives in `FlashCore.PromptLedger`, tested with an explicit clock.
+- **Wake and unlock.** On wake the overdue checks run at once. When the screens wake or the screen unlocks, whatever is still waiting pulses again and the rail is redrawn; never under the lock screen, where the overlay can't draw.
 
 ### Event inbox protocol
 
@@ -76,7 +77,7 @@ Both diagrams in this guide are drawn with inkline: edit `docs/*.html`, then re-
 
 | `event=` | Fields | Effect |
 |---|---|---|
-| `prompt.begin` | `id`, `kind` (`touch`, `ssh-passphrase`, `pin`, `password`, `username`, `confirm`) | Alert + log entry |
+| `prompt.begin` | `id`, `kind` (`touch`, `ssh-passphrase`, `pin`, `password`, `username`, `confirm`), optional `pid` | Alert + log entry. With `pid` (a process that lives as long as the prompt, like `flash-askpass`), the light stays on until that process ends; a pid that's already gone means nothing is waiting |
 | `prompt.end` | `id`, `ok` (`1`/`0`) | Resolve; green ripple only on `ok=1` |
 | `attrib` | `sha` | Sets who made that commit/push in the activity log |
 
@@ -84,7 +85,7 @@ Debug a prompt that doesn't alert: `FLASH_DEBUG_WINDOWS=1 make run` logs every w
 
 ### Alert kinds
 
-`AlertKind` decides the look: `.auth` (keys, passwords; the original `alertStyle`/`flashColor` keys), `.agentWaiting` (Heartbeat, ultraviolet) and `.secretAccess` (Target lock, crimson, via `FlashController.notice`: one alert, no trigger state, no reminders). Agent waits get a 10-minute watchdog instead of 45 s. Approving an agent isn't a key touch, so it neither counts nor ripples.
+`AlertKind` decides the look: `.auth` (keys, passwords; the original `alertStyle`/`flashColor` keys), `.agentWaiting` (Heartbeat, ultraviolet) and `.secretAccess` (Target lock, crimson, via `FlashController.notice`: one alert, no trigger state, no reminders). Agent waits are checked after 10 minutes instead of 45 s; the hook can't yet say whether the session is still waiting, so they are cleared then. Approving an agent isn't a key touch, so it neither counts nor ripples.
 
 Claude Code doesn't say whether a call was auto-approved. `AgentHookRouter` treats a `PostToolUse` that had a `PermissionRequest` (same session, same tool input) as yours, and one without as auto-approved. The hook script checks `Application Support/Flash/agent-waiting/<session>` so ordinary tool calls never reach the inbox; keep its `secrets` regex at least as wide as `ToolCall.secretPattern`.
 
