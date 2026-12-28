@@ -8,10 +8,17 @@
 #
 # Why a wrapper at all: during a real signature libfido2 opens the key with
 # kIOHIDOptionsTypeSeizeDevice, which evicts Flash's passive HID sniffer for
-# the whole transaction. So the signal has to come from the signing process:
+# the whole transaction. So the news has to come from the signing process,
+# through flash-notify like every other helper:
 #
-#   SIGUSR1 → Flash       "touch needed"   (before ssh-keygen runs)
-#   exit code → $TMPDIR/flash-signing-result, then SIGUSR2 → Flash "done"
+#   prompt.begin kind=touch id=<this run> pid=<this script>   before ssh-keygen
+#   prompt.end ok=1|0                                          after, by exit code
+#
+# The pid keeps Flash's light on for exactly as long as this script runs,
+# and the per-run id lets two signatures at once (two agents, two worktrees)
+# each have their own alert. flash-notify also records who asked: an agent
+# or you. Older wrappers use SIGUSR1/SIGUSR2; Flash still
+# understands those, but this is the path to use.
 #
 # Everything that isn't `-Y sign` (verify, find-principals, …) passes straight
 # through untouched, and signing with a non-security-key (plain ed25519/rsa)
@@ -43,22 +50,34 @@ done
 is_sk=0
 if [[ "${FLASH_ALWAYS:-0}" == "1" ]]; then
     is_sk=1
-elif [[ -n "$key_file" && -r "$key_file" ]] && grep -q 'sk-' "$key_file" 2>/dev/null; then
+elif [[ -n "$key_file" && -r "$key_file" ]] && grep -q '^[[:space:]]*sk-' "$key_file" 2>/dev/null; then
     is_sk=1
-elif [[ -n "$key_file" && -r "${key_file}.pub" ]] && grep -q 'sk-' "${key_file}.pub" 2>/dev/null; then
+elif [[ -n "$key_file" && -r "${key_file}.pub" ]] && grep -q '^[[:space:]]*sk-' "${key_file}.pub" 2>/dev/null; then
     is_sk=1
 fi
 
-pid=""
-[[ $is_sk -eq 1 ]] && pid="$(pgrep -x Flash 2>/dev/null | head -n 1)"
-[[ -z "$pid" ]] && exec "$REAL" "$@"   # Flash not running / not a touch: stay out of the way
+[[ $is_sk -eq 1 ]] || exec "$REAL" "$@"   # nothing to touch: stay out of the way
 
-# Must match SignTrigger.resultURL (NSTemporaryDirectory == this user's $TMPDIR).
-result="${TMPDIR:-/tmp}/flash-signing-result"
+# flash-notify ships next to this script; the fallback covers a copy or a
+# symlink of this script somewhere else. Without either, just sign.
+HERE="$(cd "$(dirname "$0")" && pwd)"
+NOTIFY="$HERE/flash-notify"
+[[ -x "$NOTIFY" ]] || NOTIFY="/Applications/Flash.app/Contents/Resources/flash-notify"
+[[ -x "$NOTIFY" ]] || exec "$REAL" "$@"
 
-kill -USR1 "$pid" 2>/dev/null
+notify() {
+    "$NOTIFY" "$@" >/dev/null 2>&1
+    return 0
+}
+
+id="sign-$$-$(date +%s)"
+# Install the cancellation handler before the first event can be observed.
+trap 'notify event=prompt.end id="$id" ok=0; exit 130' INT TERM HUP
+notify event=prompt.begin id="$id" kind=touch pid=$$ cwd="$PWD"
 "$REAL" "$@"
 code=$?
-printf '%s\n' "$code" > "$result" 2>/dev/null
-kill -USR2 "$pid" 2>/dev/null
+trap '' INT TERM HUP
+ok=0
+[[ $code -eq 0 ]] && ok=1
+notify event=prompt.end id="$id" ok="$ok"
 exit "$code"

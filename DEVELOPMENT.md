@@ -37,7 +37,7 @@ Both diagrams in this guide are drawn with inkline: edit `docs/*.html`, then re-
 | `Settings.swift` | `FlashColor`, `AlertStyle`, `ReminderInterval`, `FlashSettings` (UserDefaults) |
 | `WatchManager.swift` | Starts and stops every detection engine as one; pause state |
 | `FidoSniffer.swift` | IOHID manager on usage page `0xF1D0`, CTAPHID parser |
-| `SignTrigger.swift` | `SIGUSR1` = touch needed, `SIGUSR2` = done (exit code in `$TMPDIR/flash-signing-result`) |
+| `SignTrigger.swift` | Deprecated signal protocol for older signing wrappers (`SIGUSR1` = touch needed, `SIGUSR2` = done, exit code in `$TMPDIR/flash-signing-result`). Both signals are ignored from launch, so they can never terminate Flash |
 | `EventInbox.swift` | Inbox folder watcher + `InboxRouter` (`prompt.begin/end`, `attrib`) |
 | `AuthPromptWatcher.swift` | Polls on-screen window owners (`SecurityAgent`, `coreautha`, `pinentry-mac`); on "dialog up" logs the asker, the window geometry, and the time it stayed up |
 | `ProcessSnapshot.swift` | The process table via libproc and `KERN_PROCARGS2` (path, working directory, args, a few env keys) for keychain attribution |
@@ -46,7 +46,7 @@ Both diagrams in this guide are drawn with inkline: edit `docs/*.html`, then re-
 | `SSHPromptRouting.swift` | `launchctl setenv SSH_ASKPASS…` toggle |
 | `Log.swift` | stdout + `~/Library/Logs/Flash.log` (redacted, 0600) |
 | `LogTail.swift` | `LogTail` (follows Flash.log like `tail -F`, reopening after a prune) and `LogViewer`, the model behind the Logs window (its `scope` is set by the picker or a `flash://logs?view=audit` / `?tag=` URL) |
-| `tools/git-ssh-keygen-flash` | `gpg.ssh.program` wrapper, shipped in `Contents/Resources` |
+| `tools/git-ssh-keygen-flash` | `gpg.ssh.program` wrapper, shipped in `Contents/Resources`: `prompt.begin kind=touch` with a per-run id and its pid, then `prompt.end` by exit code (Ctrl-C = `ok=0`) |
 | `tools/flash-notify` | The one client for the inbox; works out agent vs you from the process tree |
 | `AgentHooks.swift` | `AgentHookRouter`: Claude Code hook JSON → agent-waiting alert, secret-access notice ("printed …" from the hook's verdict), log |
 | `FlashCore/` | Shared by the app and the hook binary, no AppKit. `Redact` (secret shapes → `[REDACTED kind]`), `ToolCall` (per-tool targets, named secret rules, keychain item, summary cut around the match), `DataMask` (blanks text that's only written, so rules see what runs), `AgentIdentity` (model from the transcript, provider from Claude Code's env), `GitRepo` (name, branch, remotes from `.git`, worktree-aware), `KeychainAttribution` (which client process is blocked on a dialog, and who started it), `LogScope` (all / audit / one tag), `HookPayload` (what's forwarded; drops `tool_response` for an `OutputVerdict`), `PromptLedger` (what's waiting and when to check it), `ProcessIdentity` (pid plus start time, so a reused pid isn't the same process), `AlertKind`. Tests: `make test` |
@@ -67,7 +67,7 @@ Both diagrams in this guide are drawn with inkline: edit `docs/*.html`, then re-
 ### Detection notes
 
 - **FidoSniffer** opens keys non-exclusively and watches for `KEEPALIVE` with status `UP_NEEDED`. A response packet means the key was touched; `ERROR` means it was cancelled. Some HID stacks prepend a report-ID byte, so the parser checks offset 0 and then offset 1.
-- **SSH signing:** libfido2 *seizes* the device (`kIOHIDOptionsTypeSeizeDevice`) during a signature, which evicts the sniffer. That's why signing has its own signal path through the wrapper.
+- **SSH signing:** libfido2 *seizes* the device (`kIOHIDOptionsTypeSeizeDevice`) during a signature, which evicts the sniffer. That's why signing is reported by the wrapper itself, through `flash-notify`. The helper PID keeps the alert alive. Each invocation gets its own ID and reports success only on exit code zero. In `flash-askpass` notification mode, SSH ends a touch notice with TERM without reporting a signing result. INT and HUP cancel it. Run `swift test --filter SigningHelperTests` to exercise the scripts with a private test inbox.
 - **Prompt checks** keep the light honest both ways. Every waiting prompt is checked 45s after it starts (agents: 10 min), then once per interval. If its engine can say it's still up, it stays on: the dialog watcher checks the owner is still on screen, the sniffer checks keepalives are still arriving, and an inbox prompt with a `pid` checks that process is still running. If the engine can't say, or says it's gone, the prompt is cleared so its id can alert again; without that, a crashed helper would leave its id "active" forever and swallow every later alert. The state lives in `FlashCore.PromptLedger`, tested with an explicit clock.
 - **Wake and unlock.** On wake the overdue checks run at once. When the screens wake or the screen unlocks, whatever is still waiting pulses again and the rail is redrawn; never under the lock screen, where the overlay can't draw.
 
@@ -151,6 +151,7 @@ The secrets live on the **`release` environment**, not the repo. Only `main` and
 - **TCC grants bind to the code signature.** Expect one re-grant when switching between ad-hoc and Developer ID builds.
 - **Settings has a fixed size.** `SettingsView.windowSize` is 460 × min(560, screen − 80). Content goes into the Alerts / Detection / About tabs, each of which scrolls. Don't go back to sizing the window from SwiftUI's measured height: it overflowed laptop screens.
 - **Accessory apps aren't active by default.** The popover calls `NSApp.activate` first, or ⌘-shortcuts and click-outside-to-close misbehave.
+- **A dev run takes over ssh prompts.** With *SSH prompts via Flash* on, `make run` points the global `launchctl SSH_ASKPASS` at the checkout's `Flash.app`. Relaunching the installed app points it back; check with `launchctl getenv SSH_ASKPASS`.
 - **macOS ships bash 3.2.** Scripts avoid bash 4 features and guard empty array expansions under `set -u`.
 
 ## Roadmap

@@ -2,12 +2,9 @@ import Dispatch
 import FlashCore
 import Foundation
 
-/// Catches SSH-commit-signing touch requests via SIGUSR1/SIGUSR2 from
-/// `tools/git-ssh-keygen-flash` (shipped in the app bundle; Sriinnu's older
-/// `git-ssh-keygen-titan` speaks the same protocol), since libfido2 opens the key with
-/// kIOHIDOptionsTypeSeizeDevice during signing — that evicts FidoSniffer's
-/// non-exclusive HID listener for the whole transaction, so this trigger has
-/// to come from the signing process itself rather than from watching the key.
+/// Older signing helpers still send SIGUSR1 and SIGUSR2. Their shared
+/// result file assumes the same temporary directory and one signer at
+/// a time. The bundled wrapper reports each request through EventInbox.
 final class SignTrigger {
 
     static let shared = SignTrigger()
@@ -18,17 +15,27 @@ final class SignTrigger {
     private static let resultURL = FileManager.default.temporaryDirectory
         .appendingPathComponent("flash-signing-result")
 
-    func start() {
-        guard touchSource == nil else { return }
-
-        // Dispatch handles delivery off the raw signal handler, which is the
-        // only async-signal-safe way to run real code on receipt in Swift.
+    /// A legacy wrapper can signal us even when watching is paused.
+    /// Dispatch sources can still observe these signals while running.
+    static func ignoreSignals() {
         signal(SIGUSR1, SIG_IGN)
         signal(SIGUSR2, SIG_IGN)
+    }
+
+    /// Consume the legacy result once. Only a zero exit status confirms a touch.
+    static func consumeSuccess(at url: URL) -> Bool {
+        guard let raw = try? String(contentsOf: url, encoding: .utf8),
+              unlink(url.path) == 0 else { return false }
+        return raw.trimmingCharacters(in: .whitespacesAndNewlines) == "0"
+    }
+
+    func start() {
+        guard touchSource == nil else { return }
+        Self.ignoreSignals()
 
         let touch = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
         touch.setEventHandler {
-            Log.write("[sign] SIGUSR1 — SSH signing wants a touch ⚡")
+            Log.write("[sign] SIGUSR1 — SSH signing wants a touch ⚡ (legacy signal wrapper)")
             Task { @MainActor in FlashController.shared.trigger("ssh-sign") }
         }
         touch.resume()
@@ -36,10 +43,8 @@ final class SignTrigger {
 
         let resolve = DispatchSource.makeSignalSource(signal: SIGUSR2, queue: .main)
         resolve.setEventHandler {
-            let raw = try? String(contentsOf: Self.resultURL, encoding: .utf8)
-            let exitCode = raw?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let success = exitCode == "0"
-            Log.write("[sign] SIGUSR2 — resolved, exit=\(exitCode ?? "?") success=\(success)")
+            let success = Self.consumeSuccess(at: Self.resultURL)
+            Log.write("[sign] SIGUSR2 — resolved, success=\(success)")
             Task { @MainActor in FlashController.shared.resolve("ssh-sign", success: success) }
         }
         resolve.resume()

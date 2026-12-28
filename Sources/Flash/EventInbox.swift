@@ -173,7 +173,9 @@ enum InboxRouter {
             let cutoff = Date().addingTimeInterval(-60)
             recentlyEnded = recentlyEnded.filter { $0.value > cutoff }
             recentlyEnded[id] = Date()
-            FlashController.shared.resolve("prompt:\(id)", success: fields["ok"] == "1")
+            let success = fields["ok"] == "1"
+            Log.write("[inbox] prompt.end id=\(id) success=\(success)")
+            FlashController.shared.resolve("prompt:\(id)", success: success)
 
         case "attrib":
             guard let sha = fields["sha"], !sha.isEmpty else { return }
