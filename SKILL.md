@@ -10,7 +10,7 @@ The full developer guide is in `DEVELOPMENT.md`. The user-facing setup is in `RE
 ## Orient first
 
 - `Sources/Flash/` is one SwiftPM executable target, macOS 14+, Swift 5.9 tools.
-- **Flow:** detection (`FidoSniffer`, `SignTrigger`) calls `FlashController.trigger` / `resolve`. The controller creates one `OverlayWindow` per screen, and each window hosts an `OverlayView` effect.
+- **Flow:** detection (`FidoSniffer`, `InboxRouter`, legacy `SignTrigger`) calls `FlashController.trigger` / `resolve`. The controller creates one `OverlayWindow` per screen, and each window hosts an `OverlayView` effect.
 - All effects draw on `BorderGeometry`. Shared layer and keyframe helpers live on `OverlayView` in `FlashOverlay.swift`.
 - UserDefaults keys: `alertStyle`, `flashColor`, `flashCount`, `reminderInterval`, `successRipple`, `watchingEnabled`, `statsDay`, `statsTouches`.
 
@@ -40,11 +40,11 @@ Only things **blocked on the user** may call `FlashController.trigger`. Commits,
 
 Point `gpg.ssh.program` at `/Applications/Flash.app/Contents/Resources/git-ssh-keygen-flash` (full steps are in README → Set up git).
 
-- The wrapper only alerts for `-Y sign` with an `sk-` key, and only while Flash is running.
+- By default the wrapper reports only `-Y sign` with an `sk-` key. Verification passes through. Flash must be running with watching on to display the alert.
 - If Apple's `ssh-keygen` rejects the key type, set `FLASH_SSH_KEYGEN=/opt/homebrew/bin/ssh-keygen`.
 - **Prompts:** `git config --global core.askPass …/flash-askpass`, plus the Settings toggle "SSH prompts via Flash" for ssh.
 - **Attribution:** `git config --global core.hooksPath …/git-hooks` (optional; forwards to repo hooks).
-- **Protocol:** `SIGUSR1` before signing, exit code written to `$TMPDIR/flash-signing-result`, then `SIGUSR2`. If you change it, change both `tools/git-ssh-keygen-flash` and `SignTrigger.swift`.
+- The bundled signing wrapper sends `prompt.begin kind=touch` with its PID and a unique request ID through `flash-notify`. It closes that ID with `prompt.end ok=1` on success or `ok=0` on failure or cancellation. The older `SIGUSR1` and `SIGUSR2` path remains in `SignTrigger.swift` for existing wrappers. Run `swift test --filter SigningHelperTests` for both paths.
 
 ## Icon
 

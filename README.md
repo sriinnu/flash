@@ -60,6 +60,7 @@ git config --global core.askPass "$R/flash-askpass"
 git config --global core.hooksPath "$R/git-hooks"
 ```
 
+- With the bundled signing wrapper, each security-key signature has its own alert. A successful signature counts as a touch. A failed or cancelled signature clears only its own alert. If two signatures share one alert, check `git config --show-origin --get gpg.ssh.program`. Older wrappers that signal Flash share one result. Keep any custom signing or push policy in place when updating a wrapper.
 - **ssh prompts** (passphrase, PIN, key touch): turn on **Settings → Detection → SSH prompts via Flash**. This also reaches agents in GUI apps like Claude.app. Relaunch those apps afterwards.
 - **Global hooks** run each repo's own hooks first, unchanged. Repos with their own `core.hooksPath` (husky, lefthook) keep it. Undo with `git config --global --unset core.hooksPath`.
 - **Apple's `ssh-keygen` lacks FIDO support?** Run `brew install openssh` and set `FLASH_SSH_KEYGEN=/opt/homebrew/bin/ssh-keygen`.

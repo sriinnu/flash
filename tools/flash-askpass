@@ -45,7 +45,11 @@ if [[ "${SSH_ASKPASS_PROMPT:-}" == "none" ]]; then
     # Trap first: ssh can TERM us (touch landed) at any moment, and a missed
     # prompt.end leaves the alert up until Flash's 45s watchdog.
     sleeper=""
-    trap 'kill ${sleeper:-} 2>/dev/null; notify event=prompt.end id="$id" ok=1; exit 0' TERM INT HUP
+    # TERM is ssh ending the notification: the touch landed (or the signing
+    # failed, which ssh doesn't tell us). INT and HUP are you giving up, so
+    # never a touch.
+    trap 'kill ${sleeper:-} 2>/dev/null; notify event=prompt.end id="$id" ok=1; exit 0' TERM
+    trap 'kill ${sleeper:-} 2>/dev/null; notify event=prompt.end id="$id" ok=0; exit 130' INT HUP
     notify event=prompt.begin id="$id" kind=touch pid=$$
     sleep 120 &
     sleeper=$!

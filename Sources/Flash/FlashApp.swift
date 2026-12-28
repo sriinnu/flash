@@ -9,6 +9,12 @@ struct FlashApp: App {
 
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
+    init() {
+        // Before anything else: an old signing wrapper's SIGUSR1 must never
+        // terminate Flash, even while watching is paused.
+        SignTrigger.ignoreSignals()
+    }
+
     var body: some Scene {
         Settings {
             SettingsView()
