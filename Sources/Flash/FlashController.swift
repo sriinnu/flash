@@ -81,6 +81,47 @@ final class FlashController: ObservableObject {
     private var reminderTask: Task<Void, Never>?
     private var successResetTask: Task<Void, Never>?
     /// What's waiting and when to check on it (FlashCore, tested there).
+    @Published private(set) var destinations: [PromptDestination] = []
+    @Published private(set) var navigationIssue: String?
+    private var navigationToken: UUID?
+
+    func follow(_ wait: PromptDestination) async -> Bool {
+        let token = UUID()
+        navigationToken = token
+        navigationIssue = nil
+        guard destinations.contains(where: { $0.token == wait.token }),
+              let app = wait.target() else {
+            navigationIssue = "No live window found for this prompt."
+            return false
+        }
+        // A dedicated askpass dialog takes priority over its parent terminal.
+        guard app.processIdentifier == wait.host?.pid,
+              let bundle = app.bundleIdentifier,
+              let navigator = TerminalNavigation(rawValue: bundle) else {
+            if wait.focus() { return true }
+            navigationIssue = "Couldn’t bring the waiting app forward."
+            return false
+        }
+        guard let session = wait.terminal, let host = wait.host, session.isCurrent(in: host) else {
+            navigationIssue = "No matching terminal session. The tab may have closed."
+            return false
+        }
+        let allowed = await navigator.permission()
+        guard navigationToken == token, destinations.contains(where: { $0.token == wait.token }) else {
+            return false
+        }
+        guard allowed else {
+            navigationIssue = "Allow Flash to control this terminal in System Settings → Privacy & Security → Automation."
+            return false
+        }
+        guard session.isCurrent(in: host), wait.target()?.processIdentifier == host.pid,
+              navigator.select(session.device) else {
+            navigationIssue = "Couldn’t select a unique tab for " + session.device + "."
+            return false
+        }
+        return true
+    }
+
     private var ledger = PromptLedger()
     /// How to ask each probed prompt whether it's still up.
     private var probes: [String: PromptProbe] = [:]
@@ -98,8 +139,10 @@ final class FlashController: ObservableObject {
     /// With a `probe`, the light stays on for as long as the engine says the
     /// prompt is up; without one, it's cleared when its check falls due
     /// (`PromptLedger.checkInterval`), in case the engine died mid-prompt.
-    func trigger(_ id: String, kind: AlertKind = .auth, probe: PromptProbe? = nil) {
+    func trigger(_ id: String, kind: AlertKind = .auth, probe: PromptProbe? = nil, destination: PromptDestination? = nil) {
         guard ledger.begin(id, kind: kind, probed: probe != nil, at: Date()) else { return }
+        let fallback = id == "fido" ? "Security key" : "SSH signing"
+        destinations.append(destination ?? PromptDestination(id: id, label: fallback))
         activeTriggers.insert(id)
         probes[id] = probe
         lastAlertAt = Date()
@@ -142,6 +185,8 @@ final class FlashController: ObservableObject {
     /// `false` = cancelled or vanished without an answer.
     func resolve(_ id: String, success: Bool) {
         guard let kind = ledger.end(id) else { return }
+        navigationIssue = nil
+        destinations.removeAll { $0.id == id }
         activeTriggers.remove(id)
         probes[id] = nil
         scheduleCheck()
@@ -188,6 +233,8 @@ final class FlashController: ObservableObject {
     /// Hard reset — used when watching is paused.
     func resolveAll() {
         dismissAlerts()
+        navigationIssue = nil
+        destinations.removeAll()
         activeTriggers.removeAll()
         ledger.removeAll()
         probes.removeAll()
@@ -372,7 +419,7 @@ final class FlashController: ObservableObject {
         checkTask?.cancel()
         checkTask = nil
         guard let next = ledger.nextCheck else { return }
-        checkTask = Task { [weak self] in
+        checkTask = Task { @MainActor [weak self] in
             let wait = next.timeIntervalSinceNow
             if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
             guard !Task.isCancelled else { return }

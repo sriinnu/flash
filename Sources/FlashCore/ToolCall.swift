@@ -10,6 +10,14 @@ public struct ToolCall {
         input = payload["tool_input"] as? [String: Any] ?? [:]
     }
 
+    /// Only actual shell input can be copied as a command. Keep newlines and
+    /// quoting intact, without the summary's display wrapper or length limit.
+    public var copyableCommand: String? {
+        guard name == "Bash", let text = input["command"] as? String,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return Redact.text(text)
+    }
+
     /// What a secret rule matched, and where.
     public struct SecretMatch: Equatable {
         /// Rule name: "keychain", "ssh-key", "env-secret", …

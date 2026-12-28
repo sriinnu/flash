@@ -139,15 +139,25 @@ enum InboxRouter {
             let agentApproval = kind == "agent-approval"
             // A helper that lives exactly as long as its prompt (flash-askpass)
             // sends its pid: the light then stays on until that process ends.
+            var helperIdentity: ProcessIdentity?
             var probe: PromptProbe?
             if let raw = fields["pid"], let pid = Int32(raw) {
                 guard let helper = ProcessIdentity(pid: pid) else {
                     Log.write("[inbox] prompt.begin id=\(id): pid \(pid) already exited, nothing is waiting")
                     return
                 }
+                helperIdentity = helper
                 probe = PromptProbe(isUp: { helper.isAlive })
             }
-            FlashController.shared.trigger("prompt:\(id)", kind: agentApproval ? .agentWaiting : .auth, probe: probe)
+            let origin = helperIdentity?.pid ?? fields["source_pid"].flatMap { Int32($0) }
+            let source = origin.flatMap { PromptDestination.origin(from: $0) }
+            let host = source?.host
+            let name = host == nil ? fields["app"] : nil
+            let label = [name, agentApproval ? actor.label : promptLabel(kind)]
+                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+            let key = "prompt:\(id)"
+            FlashController.shared.trigger(key, kind: agentApproval ? .agentWaiting : .auth, probe: probe,
+                destination: PromptDestination(id: key, label: label, host: host, helper: helperIdentity, terminal: source?.terminal))
             ActivityLog.shared.record(ActivityEvent(
                 kind: agentApproval ? .agentWaiting : .prompt,
                 repo: fields["cwd"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0).lastPathComponent },

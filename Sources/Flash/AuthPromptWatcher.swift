@@ -62,11 +62,13 @@ final class AuthPromptWatcher {
         ) as? [[String: Any]] else { return }
 
         var owners = Set<String>()
+        var ownerPIDs: [String: Int32] = [:]
         var geometry: [String: String] = [:]
         for window in windows {
             if let owner = window[kCGWindowOwnerName as String] as? String {
                 owners.insert(owner)
                 if Self.owners[owner] != nil, geometry[owner] == nil {
+                    ownerPIDs[owner] = window[kCGWindowOwnerPID as String] as? Int32
                     geometry[owner] = Self.describe(window)
                 }
             }
@@ -84,12 +86,13 @@ final class AuthPromptWatcher {
         for owner in now.subtracting(present) {
             let label = Self.owners[owner] ?? owner
             let shape = geometry[owner] ?? "?"
+            let target = ownerPIDs[owner].flatMap { ProcessIdentity(pid: $0) }
             appeared[owner] = Date()
             // Probed: the light stays on for as long as the dialog does.
             Task { @MainActor in
                 FlashController.shared.trigger("auth:\(owner)", probe: PromptProbe(isUp: {
                     AuthPromptWatcher.shared.isUp(owner)
-                }))
+                }), destination: PromptDestination(id: "auth:\(owner)", label: label, host: target))
             }
             // The asker is blocked until the dialog goes, so it's still in the
             // process table; read it off the main queue (a sysctl per parent).

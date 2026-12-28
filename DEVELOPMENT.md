@@ -101,13 +101,20 @@ Reduce Motion and reminder escalation force Classic automatically. Nothing to do
 
 ## Releasing
 
+Test the signed candidate before tagging. With two simultaneous prompts, switch from Apple Terminal to Ghostty and back. Leave a Terminal utility window open during the test. Flash must skip windows without tabs, find a single matching device and confirm the selected tab. Run `make test` to exercise the search with missing windows, unavailable tabs and duplicate devices without requesting Automation permission.
+
+If publication stops after a tag was pushed, verify that GitHub has no release for that tag. Keep the tag intact. A code fix needs a new signed version. The published changelog starts at the last GitHub release on this branch so an unpublished tag cannot hide changes.
+
 Version lives in **one place**: `CFBundleShortVersionString` in `Resources/Info.plist`. The build number is `git rev-list --count HEAD`.
 
 ```sh
-# bump Info.plist → commit → tag
-git tag -s v0.4 -m "Flash 0.4" && git push origin v0.4   # signed; then dispatch .github/workflows/release.yml from the tag and approve the deployment
-# or locally
-make publish                              # needs gh + the env below
+# From the verified merge of the version PR on a clean main checkout
+version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)
+git tag -s "v$version" -m "Flash $version"
+git verify-tag "v$version"
+git push origin "refs/tags/v$version"
+tools/verify-release-tag.sh "v$version"
+gh workflow run release.yml --ref "v$version" -f tag="v$version" -f publish=true
 ```
 
 ![Flash release pipeline](docs/release-pipeline.svg)
@@ -131,7 +138,9 @@ The secrets live on the **`release` environment**, not the repo. Only `main` and
 
 **Notarization** fails loudly. On a rejection, `release.sh` prints Apple's log with the exact reasons. On success it staples, runs `stapler validate`, and runs `spctl --assess`, which should say "Notarized Developer ID".
 
-**Homebrew.** After a release publishes, run `make publish-cask` on your own `gh` login. `tools/update-cask.sh` reads the release's `SHA256SUMS`, downloads the dmg anonymously the way `brew` will, checks its attestation and notarization, then renders `packaging/homebrew/flash.rb.template` into a PR on `sriinnu/homebrew-tap` and squash merges it. CI holds no tap token on purpose.
+**Homebrew.** Once Sriinnu approves the deployment and the release publishes, run `make publish-cask` on your own `gh` login. The script downloads the DMG anonymously, checks it against `SHA256SUMS`, verifies its provenance and notarization, then opens a PR on `sriinnu/homebrew-tap`. It checks the signed commit and the rendered cask, requires the PR to change only `Casks/flash.rb`, and verifies the squash merge. If the head moves, inspect the PR before retrying. Branch cleanup follows the tap's GitHub settings.
+
+**Installed app.** After upgrading the cask, open `/Applications/Flash.app` and run `make check-install`. Check the running version in About. To test navigation, trigger waits in two sessions in the same directory, select each in Flash, and compare the selected tab's `tty` with its label. Repeat with a Ghostty split and Apple Terminal. Close a waiting tab and confirm that Flash refuses to select another one. The first jump in each app can prompt for Automation access.
 
 **Tags and releases are immutable.** A ruleset blocks moving or deleting `v*` tags, and the repo has immutable releases on, so assets can't be swapped after publishing. A bad release gets a new version, never a re-upload.
 

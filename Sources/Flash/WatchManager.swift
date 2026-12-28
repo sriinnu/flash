@@ -21,8 +21,10 @@ final class WatchManager: ObservableObject {
         isRunning = true
 
         let sniffer = FidoSniffer.shared
-        sniffer.onTouchNeeded = {
+        sniffer.onTouchNeeded = { replacing in
             Task { @MainActor in
+                // End and restart in order so the ledger accepts the reused id.
+                if replacing { FlashController.shared.resolve("fido", success: false) }
                 FlashController.shared.trigger("fido", probe: PromptProbe(
                     isUp: { FidoSniffer.shared.isTouchPending },
                     abandoned: { FidoSniffer.shared.abandon() }

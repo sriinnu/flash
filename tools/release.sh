@@ -141,14 +141,16 @@ if [[ -n "${DEVELOPER_ID:-}" ]]; then
     # Helper first: signing the bundle doesn't sign other executables in
     # MacOS/, and notarization rejects an unsigned one.
     for code in "$APP/Contents/MacOS/flash-agent-hook" "$APP"; do
-        codesign --force --timestamp --options runtime \
+        ENTITLEMENTS=()
+        if [[ "$code" == "$APP" ]]; then ENTITLEMENTS=(--entitlements Resources/Flash.entitlements); fi
+        codesign --force --timestamp --options runtime ${ENTITLEMENTS[@]+"${ENTITLEMENTS[@]}"} \
             ${KEYCHAIN_ARGS[@]+"${KEYCHAIN_ARGS[@]}"} --sign "$DEVELOPER_ID" "$code"
     done
     SIGNED=1
 else
     say "no DEVELOPER_ID — ad-hoc signing (users will need to approve first launch)"
     codesign --force --sign - "$APP/Contents/MacOS/flash-agent-hook"
-    codesign --force --sign - "$APP"
+    codesign --force --sign - --entitlements Resources/Flash.entitlements "$APP"
     SIGNED=0
 fi
 codesign --verify --strict --verbose=2 "$APP"
@@ -225,6 +227,12 @@ fi
 NOTES="$DIST/RELEASE_NOTES.md"
 PREV_TAG="$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || git describe --tags --abbrev=0 2>/dev/null || true)"
 [[ "$PREV_TAG" == "$TAG" ]] && PREV_TAG=""
+# An immutable tag can outlive a cancelled run. Include everything since
+# the last published release when it belongs to this line of development.
+if [[ $PUBLISH -eq 1 ]] && latest="$(gh release view --json tagName --jq .tagName)" &&
+    [[ -n "$latest" && "$latest" != "$TAG" ]] && git merge-base --is-ancestor "refs/tags/$latest" HEAD; then
+    PREV_TAG="refs/tags/$latest"
+fi
 {
     echo "## Install"
     echo

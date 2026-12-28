@@ -80,6 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             flash: FlashController.shared,
             watch: WatchManager.shared,
             activity: ActivityLog.shared,
+            closePanel: { [weak self] in self?.popover.performClose(nil) },
             openSettings: { [weak self] in
                 self?.popover.performClose(nil)
                 self?.openSettings()
@@ -114,9 +115,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // it guarantees this sink only ever fires already on the main run
         // loop, which is what lets it call a @MainActor method synchronously.
         WatchManager.shared.$isRunning
-            .combineLatest(FlashController.shared.$iconState)
+            .combineLatest(FlashController.shared.$iconState, FlashController.shared.$destinations)
             .receive(on: RunLoop.main)
-            .sink { [weak self] running, state in
+            .sink { [weak self] running, state, _ in
                 self?.updateStatus(running: running, state: state)
             }
             .store(in: &cancellables)
@@ -194,6 +195,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             popover.performClose(sender)
             return
         }
+        let waits = FlashController.shared.destinations
+        if NSApp.currentEvent?.modifierFlags.contains(.shift) != true,
+           waits.count == 1, waits[0].target() != nil {
+            Task { @MainActor in
+                if !(await FlashController.shared.follow(waits[0])),
+                   !self.popover.isShown, FlashController.shared.navigationIssue != nil {
+                    self.showPanel(sender)
+                }
+            }
+            return
+        }
+        showPanel(sender)
+    }
+
+    private func showPanel(_ sender: NSStatusBarButton) {
         FlashController.shared.refreshStats()
         // Accessory apps aren't active by default; without this the popover
         // can't become key, so ⌘, / ⌘Q and click-outside-to-close misbehave.
@@ -209,6 +225,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Paused reads as a dimmed shield — visible at a glance, no popover needed.
         statusItem.button?.appearsDisabled = !running
 
+        defer {
+            let waits = FlashController.shared.destinations
+            if running && !waits.isEmpty {
+                statusItem.button?.toolTip = "Waiting: " + waits.map(\.label).joined(separator: ", ")
+                    + "\nShift-click for the Flash menu"
+            }
+        }
         guard running else {
             if currentSymbol != "bolt.shield.fill" {
                 currentSymbol = "bolt.shield.fill"

@@ -37,11 +37,17 @@ chain="$(ps -A -o pid=,ppid=,comm= 2>/dev/null | awk -v start="$PPID" '
     { pid = $1; parent[pid] = $2; $1 = ""; $2 = ""; sub(/^ +/, ""); comm[pid] = $0 }
     END {
         p = start
-        for (i = 0; i < 40 && p > 1 && (p in comm); i++) { print comm[p]; p = parent[p] }
+        for (i = 0; i < 40 && p > 1 && (p in comm); i++) { print p, comm[p]; p = parent[p] }
     }')"
 
-while IFS= read -r comm; do
+source_pid="$PPID"
+previous_pid=""
+while IFS=' ' read -r ancestor comm; do
     [[ -n "$comm" ]] || continue
+    # The login shell outlives a short-lived notifier. Retain its PID
+    # when login(1) separates the shell from the terminal application.
+    if [[ "$comm" == /usr/bin/login && -n "$previous_pid" ]]; then source_pid="$previous_pid"; fi
+    previous_pid="$ancestor"
     base="${comm##*/}"
     lower="$(printf '%s' "$base" | tr '[:upper:]' '[:lower:]')"
     if [[ "$actor" != agent ]]; then
@@ -62,6 +68,7 @@ ts="$(date +%s)"
 tmp="$(mktemp "$INBOX/.tmp.XXXXXX" 2>/dev/null)" || exit 0
 {
     printf 'ts=%s\nactor=%s\nagent=%s\napp=%s\n' "$ts" "$actor" "$agent" "$app"
+    printf 'source_pid=%s\n' "$source_pid"
     for kv in "$@"; do
         [[ "$kv" == *=* ]] || continue
         # One event field per line — fold any newlines the caller passed.
